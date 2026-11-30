@@ -628,3 +628,33 @@ mark.st-w { background: color-mix(in srgb, var(--primary) 18%, transparent); col
 .st-card.covered .st-body, .st-card.covered .st-tools, .st-card.covered > .muted.small.center { display: none; }
 .st-cover { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
 .st-cover p { margin: 0; }
+
+/* Story time: write your own sentence, and the completion summary */
+.st-write { margin-top: 14px; }
+.st-wr { padding: 10px 0 12px; border-bottom: 1px solid var(--border); display: grid; gap: 8px; }
+.st-wr:last-child { border-bottom: 0; }
+.st-wr > p { margin: 0; font-size: 17px; }
+.st-ta { width: 100%; padding: 10px 12px; font: inherit; font-size: 17px; line-height: 1.45; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); resize: vertical; }
+.st-ta:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+.st-wres p { margin: 0 0 4px; }
+.st-wres .st-fb { display: block; }
+.st-wres .st-fb .muted { font-weight: 400; }
+.st-fix { font-size: 16px; }
+.st-mis { margin: 2px 0 6px; padding-left: 18px; font-size: 15px; }
+.st-mis li { margin: 2px 0; }
+.st-mis s { color: var(--bad); }
+.st-mis b { color: var(--good); }
+.st-left { margin: 14px 0 0; }
+.st-done { margin-top: 16px; display: grid; gap: 14px; }
+.st-done-top { text-align: center; padding: 18px 12px 4px; }
+.st-done-top .big-ic { margin: 0 auto 8px; color: var(--good); }
+.st-done-top h2 { font-size: 24px; }
+.st-done-top p { margin: 4px 0 0; }
+.st-scores { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.st-score { flex: 1; min-width: 90px; max-width: 150px; text-align: center; padding: 10px 6px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); }
+.st-score b { display: block; font-size: 22px; color: var(--primary); }
+.st-score span { font-size: 13px; color: var(--muted); }
+.st-mine { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.st-mine:last-child { border-bottom: 0; }
+.st-mine p { margin: 0; }
+.st-mine .st-fix { color: var(--good); }
