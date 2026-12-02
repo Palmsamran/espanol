@@ -1018,9 +1018,10 @@ const AI_KEY = 'espanol.ai';
 let ai = (() => { try { return JSON.parse(localStorage.getItem(AI_KEY)) || {}; } catch { return {}; } })();
 const saveAi = () => { try { localStorage.setItem(AI_KEY, JSON.stringify(ai)); } catch { /* ignore */ } };
 const GEM = 'https://generativelanguage.googleapis.com/v1beta';
-async function gemFetch(path, key, body, ms = 20000) {
+async function gemFetch(path, key, body, ms = 20000, outer = null) {
   // Give up after `ms` so a stalled Google server can't leave the app "Writing…" forever.
   const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), ms);
+  if (outer) { if (outer.aborted) ctl.abort(); else outer.addEventListener('abort', () => ctl.abort(), { once: true }); }
   let res;
   try {
     res = await fetch(`${GEM}${path}`, {
@@ -1031,8 +1032,9 @@ async function gemFetch(path, key, body, ms = 20000) {
     });
   } catch (err) {
     clearTimeout(timer);
-    const e = new Error(ctl.signal.aborted ? 'Gemini took too long to answer' : 'Couldn’t reach Gemini');
-    e.code = ctl.signal.aborted ? 'timeout' : 'network'; throw e;
+    const cancelled = outer && outer.aborted;
+    const e = new Error(cancelled ? 'cancelled' : ctl.signal.aborted ? 'Gemini took too long to answer' : 'Couldn’t reach Gemini');
+    e.code = cancelled ? 'cancelled' : ctl.signal.aborted ? 'timeout' : 'network'; throw e;
   }
   clearTimeout(timer);
   if (!res.ok) {
@@ -1054,38 +1056,63 @@ async function gemModels(key) {
     .map((m) => String(m.name || '').replace(/^models\//, '')).filter((id) => rank(id))
     .sort((a, b) => { const x = rank(a); const y = rank(b); return (y[0] - x[0]) || (y[1] - x[1]); });
 }
-async function gemGenerate(prompt, temperature = 0.9) {
+// Ask one model. Resolves with its text, or rejects with an error saying why.
+async function gemAsk(model, key, prompt, temperature, ms, outer) {
+  // Keep "thinking" short: these are simple writing tasks and long thinking makes replies slow.
+  const v = parseFloat((/^gemini-(\d+(?:\.\d+)?)/.exec(model) || [])[1]) || 0;
+  const thinking = v >= 3 ? { thinkingLevel: 'low' } : /-lite$/.test(model) ? null : { thinkingBudget: 0 };
+  const ask = (withThinking) => gemFetch(`/models/${model}:generateContent`, key, {
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json', temperature, ...(withThinking && thinking ? { thinkingConfig: thinking } : {}) },
+  }, ms, outer);
+  let j;
+  try { j = await ask(true); } catch (e) { if (e.status === 400 && thinking && /think/i.test(e.message)) j = await ask(false); else throw e; }
+  const text = (j.candidates?.[0]?.content?.parts || []).filter((x) => !x.thought).map((x) => x.text || '').join('');
+  if (!text.trim()) { const e = new Error('empty reply'); e.code = 'empty'; throw e; }
+  return text;
+}
+const GEM_SKIP = (e) => e.code === 'timeout' || e.code === 'network' || e.code === 'empty' || e.code === 'cancelled' || [403, 404, 429, 500, 502, 503, 504].includes(e.status);
+const gemWhy = (e) => (e.code === 'timeout' ? 'no answer in time' : e.code === 'network' ? 'couldn’t connect' : e.code === 'empty' ? 'empty reply'
+  : e.status === 429 ? 'free limit reached' : e.status === 503 ? 'overloaded (503)' : e.status ? `error ${e.status}` : e.message);
+// Ask two models at the same time and use whichever answers first, so one stalled
+// model doesn't keep you waiting. `onStatus` gets a short progress note.
+async function gemGenerate(prompt, temperature = 0.9, onStatus = null) {
   const key = ai.key;
   if (!key) { const e = new Error('No Gemini key'); e.code = 'nokey'; throw e; }
-  let list = ai.models && Date.now() - (ai.modelsAt || 0) < 7 * 864e5 ? ai.models : null;
-  if (!list) { list = await gemModels(key); ai.models = list; ai.modelsAt = Date.now(); saveAi(); }
+  let list = ai.models && Date.now() - (ai.modelsAt || 0) < 3 * 864e5 ? ai.models : null;
+  if (!list) { if (onStatus) onStatus('checking which Gemini models you can use'); list = await gemModels(key); ai.models = list; ai.modelsAt = Date.now(); saveAi(); }
   if (ai.model && list.includes(ai.model)) list = [ai.model, ...list.filter((m) => m !== ai.model)];
   if (!list.length) { const e = new Error('No Gemini Flash model is available for this key.'); e.code = 'nomodel'; throw e; }
-  let last;
-  for (const model of list.slice(0, 3)) { // a model that's busy, slow or over its free limit falls through to the next one
+  const tried = [];
+  const models = list.slice(0, 4);
+  for (let i = 0; i < models.length; i += 2) {
+    const pair = models.slice(i, i + 2);
+    if (onStatus) onStatus(`asking ${pair.join(' and ')}`);
+    const stop = new AbortController();
+    const runs = pair.map((m) => gemAsk(m, key, prompt, temperature, 40000, stop.signal).then((text) => ({ m, text }), (err) => { err.model = m; throw err; }));
     try {
-      // Keep "thinking" short: it's a simple writing task and long thinking makes replies slow.
-      const v = parseFloat((/^gemini-(\d+(?:\.\d+)?)/.exec(model) || [])[1]) || 0;
-      const thinking = v >= 3 ? { thinkingLevel: 'low' } : /-lite$/.test(model) ? null : { thinkingBudget: 0 };
-      const ask = (withThinking) => gemFetch(`/models/${model}:generateContent`, key, {
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature, ...(withThinking && thinking ? { thinkingConfig: thinking } : {}) },
-      }, 45000);
-      let j;
-      try { j = await ask(true); } catch (e) { if (e.status === 400 && thinking && /think/i.test(e.message)) j = await ask(false); else throw e; }
-      const text = (j.candidates?.[0]?.content?.parts || []).filter((x) => !x.thought).map((x) => x.text || '').join('');
-      if (!text.trim()) { last = new Error('Gemini sent an empty reply'); continue; }
-      if (ai.model !== model) { ai.model = model; saveAi(); }
+      const { m, text } = await Promise.any(runs);
+      stop.abort(); // cancel the slower one
+      if (ai.model !== m) { ai.model = m; saveAi(); }
       return text;
-    } catch (e) {
-      last = e;
-      if (e.code === 'timeout' && ai.model === model) { delete ai.model; saveAi(); } // don't keep starting with a slow model
-      if (!(e.code === 'timeout' || e.code === 'network' || [403, 404, 429, 500, 502, 503, 504].includes(e.status))) throw e;
+    } catch (agg) {
+      const errs = agg.errors || [agg];
+      errs.forEach((e) => tried.push(`${e.model}: ${gemWhy(e)}`));
+      if (errs.some((e) => e.model === ai.model && e.code === 'timeout')) { delete ai.model; saveAi(); }
+      const hard = errs.find((e) => !GEM_SKIP(e)); // e.g. the key was refused: no point trying more models
+      if (hard) { hard.tried = tried; throw hard; }
     }
   }
-  throw last;
+  const e = new Error('No Gemini model answered');
+  e.code = tried.every((t) => /free limit/.test(t)) ? 'limit' : tried.some((t) => /no answer in time|couldn’t connect|overloaded/.test(t)) ? 'timeout' : 'allfailed';
+  e.status = e.code === 'limit' ? 429 : undefined;
+  e.tried = tried; throw e;
 }
 function gemErrorText(e) {
+  const base = gemErrorBase(e);
+  return e.tried && e.tried.length ? `${base} (Tried ${e.tried.join('; ')}.)` : base;
+}
+function gemErrorBase(e) {
   if (e.code === 'nokey') return 'Add your Gemini key in Settings first.';
   if (e.code === 'timeout') return 'Gemini is very slow or not answering right now. Try again in a few minutes.';
   if (!navigator.onLine && (e.code === 'network' || !e.status)) return 'You’re offline. Story time needs the internet.';
@@ -1096,6 +1123,7 @@ function gemErrorText(e) {
   if (e.status === 403) return 'This Gemini key isn’t allowed to use the model. Check the key in Google AI Studio.';
   if (e.code === 'network') return 'Couldn’t reach Gemini. Check your internet connection and try again.';
   if (e.code === 'parse') return 'Gemini’s answer came out garbled. Tap the button to try again.';
+  if (e.code === 'allfailed') return 'None of the Gemini models answered properly. Try again in a few minutes.';
   return `Gemini isn’t working right now (${e.status || ''} ${e.reason || ''}: ${e.message}). Try again in a moment.`;
 }
 
@@ -1263,7 +1291,7 @@ function storyView(q) {
       <button type="button" class="btn primary block" id="stGo" ${busy ? 'disabled' : ''}>${I.book} ${busy ? 'Writing…' : `${story ? 'New' : 'Write a'} ${prefs.type === 'story' ? 'story' : 'set of sentences'}`}</button>`
         : `<p class="empty">You need at least 3 words you're still learning${deck ? ' in this deck' : ''}. Add cards, or remove some from My words.</p>`}
       ${err ? `<div class="sync-status bad">${I.alert} ${esc(err)}</div>` : ''}
-      <div id="stOut">${busy ? '<p class="muted center st-wait">✍️ Writing with your words…</p>' : story ? storyHtml(story, words) : ''}</div>
+      <div id="stOut">${busy ? '<p class="muted center st-wait">✍️ Writing with your words…<br><span class="small" id="stProg"></span></p>' : story ? storyHtml(story, words) : ''}</div>
     </div>`);
     const root = $('#story');
     root.addEventListener('change', (e) => {
@@ -1281,12 +1309,21 @@ function storyView(q) {
     const type = prefs.type; const level = prefs.level;
     page();
     let err = '';
+    // Live progress, so it's clear it's still working (and which model it's waiting for).
+    const t0 = Date.now(); let note = '';
+    const tick = () => { const el = $('#stProg'); if (el) el.textContent = `${Math.round((Date.now() - t0) / 1000)}s${note ? ` · ${note}` : ''}`; };
+    const iv = setInterval(tick, 1000);
+    const onStatus = (x) => { note = x; tick(); };
     try {
-      const text = await gemGenerate(storyPrompt(words, type, level));
-      story = parseStory(text, type);
+      let text = await gemGenerate(storyPrompt(words, type, level), 0.9, onStatus);
+      try { story = parseStory(text, type); } catch (pe) { // a garbled reply: ask once more
+        onStatus('the reply was garbled, asking again');
+        text = await gemGenerate(storyPrompt(words, type, level), 0.9, onStatus);
+        story = parseStory(text, type);
+      }
       writeCards(story, words);
       keepStory({ deckId, wordIds: words.map((c) => c.id), data: story, at: Date.now() });
-    } catch (e) { err = gemErrorText(e); }
+    } catch (e) { err = gemErrorText(e); } finally { clearInterval(iv); }
     busy = false;
     if (location.hash.startsWith('#/story')) page(err);
   }
