@@ -188,6 +188,13 @@ main {
 .streak span { font-size: 11px; opacity: .85; white-space: nowrap; }
 .streak svg { width: 22px; height: 22px; opacity: .6; }
 .streak.on svg { color: #f0c75e; fill: #f0c75e; opacity: 1; }
+.streak .st-today { font-size: 10.5px; font-weight: 700; margin-top: 2px; padding: 1px 7px; border-radius: 99px; background: rgba(255, 255, 255, .18); opacity: 1; }
+.streak .st-today.done { background: rgba(240, 199, 94, .28); }
+.streak.waiting { box-shadow: inset 0 0 0 1.5px rgba(240, 199, 94, .7); }
+.streak.waiting svg { color: #f0c75e; opacity: .9; }
+.streak.waiting .st-today { background: rgba(240, 199, 94, .9); color: #2a2a2a; }
+.hero .streak-nudge { display: flex; align-items: center; gap: 6px; margin: 4px 0 12px; padding: 7px 10px; border-radius: 10px; background: rgba(255, 255, 255, .12); font-size: 14px; font-weight: 600; }
+.hero .streak-nudge svg { width: 16px; height: 16px; color: #f0c75e; }
 .hero-badges { display: flex; gap: 8px; flex: none; }
 .mine-badge { color: inherit; text-decoration: none; }
 .mine-badge svg { color: #f0c75e; opacity: 1; }

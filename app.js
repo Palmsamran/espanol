@@ -1564,9 +1564,10 @@ function home() {
         </div>
         <div class="hero-badges">
           <a class="streak mine-badge" href="#/words" aria-label="My words">${I.trophy}<b>${mineCount()}</b><span>my words</span></a>
-          <div class="streak ${streak ? 'on' : ''}">${I.flame}<b>${streak}</b><span>day streak</span></div>
+          <div class="streak ${studied ? 'on' : streak ? 'waiting' : ''}" aria-label="${plural(streak, 'day')} streak, ${studied ? 'done today' : 'not done today yet'}">${I.flame}<b>${streak}</b><span>day streak</span><span class="st-today ${studied ? 'done' : ''}">${studied ? '✓ done today' : 'not yet today'}</span></div>
         </div>
       </div>
+      ${!studied && streak ? `<p class="streak-nudge">${I.flame} Practice today to keep your ${streak}-day streak</p>` : ''}
       <a class="btn primary block" href="#/review" ${todo ? '' : 'aria-disabled="true" tabindex="-1"'}>${I.review} Start review</a>
     </section>
     <a class="review-strip story-strip" href="#/story">${I.book}<div><b>Story time</b><span>Read a short story made from the words you're learning</span></div><span class="chev">›</span></a>
